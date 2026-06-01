@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>회원가입 - GRAPE</title>
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+<div class="auth-wrap">
+  <div class="auth-card">
+    <div class="logo">GRAPE</div>
+    <div class="subtitle">회원가입</div>
+
+    <form id="register-form">
+      <div class="form-group">
+        <label for="username">아이디</label>
+        <input id="username" type="text" placeholder="아이디 입력" required autofocus />
+      </div>
+      <div class="form-group">
+        <label for="email">이메일</label>
+        <input id="email" type="email" placeholder="이메일 입력" required />
+      </div>
+      <div class="form-group">
+        <label for="password">비밀번호</label>
+        <input id="password" type="password" placeholder="비밀번호 입력" required />
+      </div>
+      <div class="form-group">
+        <label for="password-confirm">비밀번호 확인</label>
+        <input id="password-confirm" type="password" placeholder="비밀번호 재입력" required />
+      </div>
+      <button type="submit" class="btn btn-primary" style="width:100%;margin-top:6px;">가입하기</button>
+    </form>
+
+    <div id="error-msg" class="msg-error"></div>
+    <div id="success-msg" class="msg-success"></div>
+    <div style="text-align:center;margin-top:20px;font-size:13px;color:#6b7280;">
+      이미 계정이 있으신가요?
+      <a href="/pages/auth/login.html" style="color:#4f46e5;text-decoration:none;font-weight:500;">로그인</a>
+    </div>
+  </div>
+</div>
+
+<script src="/js/api.js"></script>
+<script>
+  if (getToken()) { alert('이미 로그인되어 있습니다.'); location.replace('/pages/board/list.html'); }
+
+  document.getElementById('register-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const errEl = document.getElementById('error-msg');
+    const okEl  = document.getElementById('success-msg');
+    errEl.textContent = '';
+    okEl.textContent  = '';
+
+    const username = document.getElementById('username').value.trim();
+    const email    = document.getElementById('email').value.trim();
+    const password = document.getElementById('password').value;
+    const confirm  = document.getElementById('password-confirm').value;
+
+    if (password !== confirm) {
+      errEl.textContent = '비밀번호가 일치하지 않습니다.';
+      return;
+    }
+
+    try {
+      await apiFetch('/auth/register', {
+        method: 'POST',
+        body: JSON.stringify({ username, email, password }),
+      });
+      okEl.textContent = '가입이 완료됐습니다. 로그인 페이지로 이동합니다.';
+      setTimeout(() => location.href = '/pages/auth/login.html', 1200);
+    } catch (err) {
+      errEl.textContent = err.message || '회원가입에 실패했습니다.';
+    }
+  });
+</script>
+</body>
+</html>

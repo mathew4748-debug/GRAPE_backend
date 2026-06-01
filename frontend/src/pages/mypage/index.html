@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>마이페이지 - GRAPE</title>
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+
+<div id="nav-root"></div>
+
+<div class="container" style="display:flex;flex-direction:column;gap:20px;">
+
+  <!-- 내 정보 -->
+  <div class="card">
+    <div class="section-header"><h2>내 정보</h2></div>
+    <div id="user-info" style="margin-bottom:20px;font-size:14px;color:#374151;line-height:2;"></div>
+    <hr class="divider" />
+    <h3 style="font-size:14px;font-weight:600;margin-bottom:14px;">정보 수정</h3>
+    <form id="update-form">
+      <div class="form-group">
+        <label>이메일 변경 <span style="color:#9ca3af;font-weight:400;">(변경 시 입력)</span></label>
+        <input id="new-email" type="email" placeholder="새 이메일" />
+      </div>
+      <div class="form-group">
+        <label>새 비밀번호 <span style="color:#9ca3af;font-weight:400;">(변경 시 입력)</span></label>
+        <input id="new-password" type="password" placeholder="새 비밀번호" />
+      </div>
+      <div class="form-group">
+        <label>현재 비밀번호 <span style="color:#ef4444;">*</span></label>
+        <input id="current-password" type="password" placeholder="현재 비밀번호 (필수)" required />
+      </div>
+      <button type="submit" class="btn btn-primary">수정 완료</button>
+      <div id="update-error"   class="msg-error"></div>
+      <div id="update-success" class="msg-success"></div>
+    </form>
+  </div>
+
+  <!-- 내가 쓴 게시글 -->
+  <div class="card">
+    <div class="section-header"><h2>내가 쓴 게시글</h2></div>
+    <div id="my-posts"><div class="text-muted">불러오는 중...</div></div>
+  </div>
+
+  <!-- 내가 쓴 댓글 -->
+  <div class="card">
+    <div class="section-header"><h2>내가 쓴 댓글</h2></div>
+    <div id="my-comments"><div class="text-muted">불러오는 중...</div></div>
+  </div>
+
+</div>
+
+<script src="/js/api.js"></script>
+<script>
+  if (!getToken()) { logClientRedirect('no_token'); alert('로그인 후 이용할 수 있는 서비스입니다.'); location.replace('/pages/auth/login.html'); throw ''; }
+
+  function escHtml(s) {
+    return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  }
+
+  async function loadMe() {
+    try {
+      const me = await apiFetch('/users/me');
+      document.getElementById('user-info').innerHTML = `
+        <div><strong>아이디</strong> &nbsp; ${escHtml(me.username)}</div>
+        <div><strong>이메일</strong> &nbsp; ${escHtml(me.email)}</div>
+        <div><strong>가입일</strong> &nbsp; ${formatDate(me.created_at)}</div>
+        <div><strong>권한</strong> &nbsp; <span class="badge ${me.role === 'admin' ? 'badge-blue' : 'badge-gray'}">${me.role}</span></div>
+      `;
+      // 이메일 기본값 채우기
+      document.getElementById('new-email').placeholder = me.email;
+    } catch (err) {
+      document.getElementById('user-info').textContent = err.message;
+    }
+  }
+
+  async function loadMyPosts() {
+    const el = document.getElementById('my-posts');
+    try {
+      const posts = await apiFetch('/users/me/posts?limit=10');
+      if (!posts.length) { el.innerHTML = '<div class="text-muted">작성한 게시글이 없습니다.</div>'; return; }
+      el.innerHTML = posts.map(p => `
+        <div style="padding:10px 0;border-bottom:1px solid #f3f4f6;display:flex;justify-content:space-between;align-items:center;">
+          <a href="/pages/board/detail.html?id=${p.id}" class="post-link">${escHtml(p.title)}</a>
+          <span style="font-size:12px;color:#9ca3af;">${formatDate(p.created_at)}</span>
+        </div>
+      `).join('');
+    } catch (err) {
+      el.innerHTML = `<div class="text-muted">${err.message}</div>`;
+    }
+  }
+
+  async function loadMyComments() {
+    const el = document.getElementById('my-comments');
+    try {
+      const comments = await apiFetch('/users/me/comments?limit=10');
+      if (!comments.length) { el.innerHTML = '<div class="text-muted">작성한 댓글이 없습니다.</div>'; return; }
+      el.innerHTML = comments.map(c => `
+        <div style="padding:10px 0;border-bottom:1px solid #f3f4f6;">
+          <div style="font-size:13px;color:#6b7280;margin-bottom:4px;">
+            게시글: <a href="/pages/board/detail.html?id=" class="post-link" style="color:#4f46e5;"
+              onclick="this.href='/pages/board/detail.html'">${escHtml(c.post_title)}</a>
+          </div>
+          <div style="font-size:14px;">${escHtml(c.content)}</div>
+          <div style="font-size:12px;color:#9ca3af;margin-top:4px;">${formatDate(c.created_at)}</div>
+        </div>
+      `).join('');
+    } catch (err) {
+      el.innerHTML = `<div class="text-muted">${err.message}</div>`;
+    }
+  }
+
+  document.getElementById('update-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const errEl = document.getElementById('update-error');
+    const okEl  = document.getElementById('update-success');
+    errEl.textContent = '';
+    okEl.textContent  = '';
+
+    const body = { current_password: document.getElementById('current-password').value };
+    const email    = document.getElementById('new-email').value.trim();
+    const password = document.getElementById('new-password').value;
+    if (email)    body.email        = email;
+    if (password) body.new_password = password;
+
+    try {
+      await apiFetch('/users/me', { method: 'PUT', body: JSON.stringify(body) });
+      okEl.textContent = '수정이 완료됐습니다.';
+      document.getElementById('current-password').value = '';
+      document.getElementById('new-password').value     = '';
+      loadMe();
+    } catch (err) {
+      errEl.textContent = err.message;
+    }
+  });
+
+  renderNav('nav-root');
+  loadMe();
+  loadMyPosts();
+  loadMyComments();
+</script>
+</body>
+</html>

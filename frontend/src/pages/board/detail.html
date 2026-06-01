@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>게시글 - GRAPE</title>
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+
+<div id="nav-root"></div>
+
+<div class="container">
+  <div class="card" id="post-section">
+    <div class="text-muted">불러오는 중...</div>
+  </div>
+</div>
+
+<script src="/js/api.js"></script>
+<script>
+  const params  = new URLSearchParams(location.search);
+  const postId  = params.get('id');
+  const me      = getCurrentUser();
+
+  function escHtml(s) {
+    return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  }
+
+  if (!postId) { logClientRedirect('invalid_access'); alert('잘못된 접근입니다.'); location.href = '/pages/board/list.html'; throw ''; }
+
+  async function loadPost() {
+    const section = document.getElementById('post-section');
+    try {
+      const post = await apiFetch(`/posts/${postId}`);
+      const isOwner = me && me.username === post.username;
+      const isAdmin = me && me.role === 'admin';
+
+      section.innerHTML = `
+        <div class="post-detail-header">
+          <h1>${escHtml(post.title)}</h1>
+          <div class="post-detail-meta">
+            <span>${escHtml(post.username)}</span>
+            <span>${formatDateTime(post.created_at)}</span>
+            <div class="post-detail-actions">
+              ${isOwner ? `<a href="/pages/board/form.html?id=${post.id}" class="btn btn-outline btn-sm">수정</a>` : ''}
+              ${(isOwner || isAdmin) ? `<button class="btn btn-danger btn-sm" onclick="deletePost()">삭제</button>` : ''}
+            </div>
+          </div>
+        </div>
+        <div class="post-detail-content">${escHtml(post.content)}</div>
+
+        <div class="comments-section">
+          <h3>댓글 ${post.comments.length}개</h3>
+          <div id="comment-list">
+            ${renderComments(post.comments)}
+          </div>
+          ${me ? `
+            <div class="comment-form">
+              <textarea id="comment-input" placeholder="댓글을 입력하세요..."></textarea>
+              <button class="btn btn-primary" onclick="submitComment()">등록</button>
+            </div>
+            <div id="comment-error" class="msg-error"></div>
+          ` : `
+            <div class="login-required">
+              <a href="/pages/auth/login.html">로그인</a> 후 댓글 작성 가능합니다.
+            </div>
+          `}
+        </div>
+
+        <div style="margin-top:24px;">
+          <a href="/pages/board/list.html" class="btn btn-ghost btn-sm">← 목록으로</a>
+        </div>
+      `;
+    } catch (err) {
+      section.innerHTML = `<div class="text-muted">${err.message}</div>`;
+    }
+  }
+
+  function renderComments(comments) {
+    if (!comments.length) return '<div class="text-muted">첫 댓글을 작성해보세요.</div>';
+    return comments.map(c => {
+      const isMine = me && me.username === c.username;
+      return `
+        <div class="comment-item" id="cmt-${c.id}">
+          <div>
+            <div class="comment-meta">${escHtml(c.username)} <span>${formatDateTime(c.created_at)}</span></div>
+            <div class="comment-text">${escHtml(c.content)}</div>
+          </div>
+          ${isMine ? `<button class="btn btn-ghost btn-sm" onclick="deleteComment(${c.id})">삭제</button>` : ''}
+        </div>
+      `;
+    }).join('');
+  }
+
+  async function deletePost() {
+    if (!confirm('게시글을 삭제할까요?')) return;
+    try {
+      await apiFetch(`/posts/${postId}`, { method: 'DELETE' });
+      location.href = '/pages/board/list.html';
+    } catch (err) {
+      alert(err.message);
+    }
+  }
+
+  async function submitComment() {
+    const content = document.getElementById('comment-input').value.trim();
+    const errEl   = document.getElementById('comment-error');
+    errEl.textContent = '';
+    if (!content) { errEl.textContent = '댓글 내용을 입력하세요.'; return; }
+
+    try {
+      await apiFetch(`/posts/${postId}/comments`, {
+        method: 'POST',
+        body: JSON.stringify({ content }),
+      });
+      document.getElementById('comment-input').value = '';
+      await loadPost(); // 댓글 포함 전체 재로드
+    } catch (err) {
+      errEl.textContent = err.message;
+    }
+  }
+
+  async function deleteComment(commentId) {
+    if (!confirm('댓글을 삭제할까요?')) return;
+    try {
+      await apiFetch(`/comments/${commentId}`, { method: 'DELETE' });
+      await loadPost();
+    } catch (err) {
+      alert(err.message);
+    }
+  }
+
+  renderNav('nav-root');
+  loadPost();
+</script>
+</body>
+</html>

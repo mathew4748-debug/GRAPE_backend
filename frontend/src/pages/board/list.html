@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>게시판 - GRAPE</title>
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+
+<div id="nav-root"></div>
+
+<div class="container">
+  <div class="card">
+    <div class="section-header">
+      <h2>전체 게시글</h2>
+    </div>
+
+    <table class="post-table">
+      <thead>
+        <tr>
+          <th class="col-no">번호</th>
+          <th>제목</th>
+          <th class="col-author">작성자</th>
+          <th class="col-date">작성일</th>
+          <th class="col-cnt">댓글</th>
+        </tr>
+      </thead>
+      <tbody id="post-list">
+        <tr><td colspan="5" class="text-muted">불러오는 중...</td></tr>
+      </tbody>
+    </table>
+
+    <div class="pagination">
+      <button id="btn-prev" onclick="changePage(-1)">이전</button>
+      <span class="page-info" id="page-info">1 페이지</span>
+      <button id="btn-next" onclick="changePage(1)">다음</button>
+    </div>
+  </div>
+</div>
+
+<a id="write-btn" class="fab" href="/pages/board/form.html">✏ 글쓰기</a>
+
+<script src="/js/api.js"></script>
+<script>
+  let currentPage = 1;
+  const LIMIT = 20;
+
+  async function loadPosts(page) {
+    const tbody = document.getElementById('post-list');
+    try {
+      const posts = await apiFetch(`/posts?page=${page}&limit=${LIMIT}`);
+      if (!posts.length) {
+        tbody.innerHTML = '<tr><td colspan="5" class="text-muted">게시글이 없습니다.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = posts.map((p, i) => `
+        <tr onclick="location.href='/pages/board/detail.html?id=${p.id}'">
+          <td class="col-no">${(page - 1) * LIMIT + i + 1}</td>
+          <td>
+            <a class="post-link" href="/pages/board/detail.html?id=${p.id}">${escHtml(p.title)}</a>
+            ${p.comment_count > 0 ? `<span class="comment-cnt">[${p.comment_count}]</span>` : ''}
+          </td>
+          <td class="col-author">${escHtml(p.username)}</td>
+          <td class="col-date">${formatDate(p.created_at)}</td>
+          <td class="col-cnt">${p.comment_count}</td>
+        </tr>
+      `).join('');
+
+      document.getElementById('btn-prev').disabled = page <= 1;
+      document.getElementById('btn-next').disabled = posts.length < LIMIT;
+      document.getElementById('page-info').textContent = `${page} 페이지`;
+      currentPage = page;
+    } catch (err) {
+      tbody.innerHTML = `<tr><td colspan="5" class="text-muted">${err.message}</td></tr>`;
+    }
+  }
+
+  function changePage(delta) {
+    const next = currentPage + delta;
+    if (next >= 1) loadPosts(next);
+  }
+
+  function escHtml(str) {
+    return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  }
+
+  // 초기화
+  renderNav('nav-root');
+  loadPosts(1);
+
+  // 로그인 상태면 글쓰기 버튼 표시
+  if (getToken()) document.getElementById('write-btn').style.display = 'block';
+</script>
+</body>
+</html>

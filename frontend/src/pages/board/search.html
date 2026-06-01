@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>검색 - GRAPE</title>
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+
+<div id="nav-root"></div>
+
+<div class="container">
+  <div class="card">
+    <div id="search-header" style="margin-bottom:16px;font-size:15px;color:#374151;"></div>
+
+    <table class="post-table">
+      <thead>
+        <tr>
+          <th class="col-no">번호</th>
+          <th>제목</th>
+          <th class="col-author">작성자</th>
+          <th class="col-date">작성일</th>
+          <th class="col-cnt">댓글</th>
+        </tr>
+      </thead>
+      <tbody id="result-list">
+        <tr><td colspan="5" class="text-muted">검색 중...</td></tr>
+      </tbody>
+    </table>
+
+    <div class="pagination">
+      <button id="btn-prev" onclick="changePage(-1)">이전</button>
+      <span class="page-info" id="page-info">1 페이지</span>
+      <button id="btn-next" onclick="changePage(1)">다음</button>
+    </div>
+  </div>
+</div>
+
+<script src="/js/api.js"></script>
+<script>
+  const params = new URLSearchParams(location.search);
+  const q      = params.get('q') || '';
+  const LIMIT  = 20;
+  let currentPage = 1;
+
+  function escHtml(s) {
+    return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  }
+
+  async function search(page) {
+    const tbody    = document.getElementById('result-list');
+    const headerEl = document.getElementById('search-header');
+
+    if (!q) {
+      headerEl.textContent = '검색어를 입력해주세요.';
+      tbody.innerHTML = '<tr><td colspan="5" class="text-muted">검색어가 없습니다.</td></tr>';
+      return;
+    }
+
+    try {
+      const results = await apiFetch(
+        `/posts/search?q=${encodeURIComponent(q)}&page=${page}&limit=${LIMIT}`
+      );
+
+      headerEl.innerHTML = `'<strong>${escHtml(q)}</strong>' 검색 결과 — ${results.length < LIMIT && page === 1 ? results.length : '다수'}건`;
+
+      if (!results.length) {
+        tbody.innerHTML = '<tr><td colspan="5" class="text-muted">검색 결과가 없습니다.</td></tr>';
+        document.getElementById('btn-next').disabled = true;
+        return;
+      }
+
+      tbody.innerHTML = results.map((p, i) => `
+        <tr onclick="location.href='/pages/board/detail.html?id=${p.id}'">
+          <td class="col-no">${(page - 1) * LIMIT + i + 1}</td>
+          <td>
+            <a class="post-link" href="/pages/board/detail.html?id=${p.id}">${escHtml(p.title)}</a>
+            ${p.comment_count > 0 ? `<span class="comment-cnt">[${p.comment_count}]</span>` : ''}
+          </td>
+          <td class="col-author">${escHtml(p.username)}</td>
+          <td class="col-date">${formatDate(p.created_at)}</td>
+          <td class="col-cnt">${p.comment_count}</td>
+        </tr>
+      `).join('');
+
+      document.getElementById('btn-prev').disabled = page <= 1;
+      document.getElementById('btn-next').disabled = results.length < LIMIT;
+      document.getElementById('page-info').textContent = `${page} 페이지`;
+      currentPage = page;
+    } catch (err) {
+      tbody.innerHTML = `<tr><td colspan="5" class="text-muted">${err.message}</td></tr>`;
+    }
+  }
+
+  function changePage(delta) {
+    const next = currentPage + delta;
+    if (next >= 1) search(next);
+  }
+
+  renderNav('nav-root');
+
+  // nav 검색창에 현재 검색어 채워주기
+  document.addEventListener('DOMContentLoaded', () => {
+    const navQ = document.getElementById('nav-q');
+    if (navQ) navQ.value = q;
+  });
+
+  search(1);
+</script>
+</body>
+</html>

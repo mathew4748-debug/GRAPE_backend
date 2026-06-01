@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>게시글 작성 - GRAPE</title>
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+
+<div id="nav-root"></div>
+
+<div class="container">
+  <div class="card">
+    <div class="section-header">
+      <h2 id="page-title">게시글 작성</h2>
+    </div>
+
+    <form id="post-form">
+      <div class="form-group">
+        <label for="title">제목</label>
+        <input id="title" type="text" placeholder="제목을 입력하세요" maxlength="100" required />
+      </div>
+      <div class="form-group">
+        <label for="content">내용</label>
+        <textarea id="content" placeholder="내용을 입력하세요" required></textarea>
+      </div>
+      <div id="error-msg" class="msg-error"></div>
+      <div style="display:flex;gap:10px;margin-top:8px;">
+        <button type="submit" class="btn btn-primary" id="submit-btn">등록</button>
+        <button type="button" class="btn btn-ghost" onclick="history.back()">취소</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script src="/js/api.js"></script>
+<script>
+  // 로그인 필수
+  if (!getToken()) { logClientRedirect('no_token'); alert('로그인 후 이용할 수 있는 서비스입니다.'); location.replace('/pages/auth/login.html'); throw ''; }
+
+  const params = new URLSearchParams(location.search);
+  const postId = params.get('id');   // 있으면 수정 모드
+  const isEdit = !!postId;
+
+  if (isEdit) {
+    document.getElementById('page-title').textContent = '게시글 수정';
+    document.getElementById('submit-btn').textContent = '수정';
+    document.title = '게시글 수정 - GRAPE';
+
+    // 기존 내용 로드
+    apiFetch(`/posts/${postId}`)
+      .then(post => {
+        document.getElementById('title').value   = post.title;
+        document.getElementById('content').value = post.content;
+      })
+      .catch(err => {
+        document.getElementById('error-msg').textContent = err.message;
+      });
+  }
+
+  document.getElementById('post-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const errEl   = document.getElementById('error-msg');
+    errEl.textContent = '';
+
+    const title   = document.getElementById('title').value.trim();
+    const content = document.getElementById('content').value.trim();
+
+    try {
+      if (isEdit) {
+        await apiFetch(`/posts/${postId}`, {
+          method: 'PUT',
+          body: JSON.stringify({ title, content }),
+        });
+        location.href = `/pages/board/detail.html?id=${postId}`;
+      } else {
+        const data = await apiFetch('/posts', {
+          method: 'POST',
+          body: JSON.stringify({ title, content }),
+        });
+        location.href = `/pages/board/detail.html?id=${data.id}`;
+      }
+    } catch (err) {
+      errEl.textContent = err.message;
+    }
+  });
+
+  renderNav('nav-root');
+</script>
+</body>
+</html>

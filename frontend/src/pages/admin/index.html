@@ -1,0 +1,602 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>관리자 - GRAPE</title>
+  <link rel="stylesheet" href="/css/style.css" />
+  <style>
+    .log-tabs { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:16px; }
+    .log-tab-btn {
+      padding:5px 14px; border:1px solid #d1d5db; background:#fff;
+      border-radius:20px; font-size:13px; cursor:pointer; color:#6b7280;
+    }
+    .log-tab-btn.active { background:#4f46e5; color:#fff; border-color:#4f46e5; }
+    .log-section { display:none; }
+    .log-section.active { display:block; }
+    .mono { font-family:monospace; font-size:12px; }
+    td.truncate { max-width:240px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+    /* 로그 행 클릭 커서 */
+    .log-row { cursor:pointer; }
+    .log-row:hover td { background:#f5f3ff; }
+
+    /* 로그 상세 모달 */
+    .log-modal-overlay {
+      display:none; position:fixed; inset:0;
+      background:rgba(0,0,0,.45); z-index:1000;
+      align-items:center; justify-content:center;
+    }
+    .log-modal-overlay.open { display:flex; }
+    .log-modal-box {
+      background:#fff; border-radius:12px;
+      max-width:660px; width:92%; max-height:82vh;
+      overflow-y:auto; padding:28px 28px 20px;
+      position:relative; box-shadow:0 8px 32px rgba(0,0,0,.18);
+    }
+    .log-modal-close {
+      position:absolute; top:14px; right:18px;
+      border:none; background:none; font-size:20px;
+      cursor:pointer; color:#6b7280; line-height:1;
+    }
+    .log-modal-close:hover { color:#111; }
+    .log-modal-title { margin:0 0 18px; font-size:16px; font-weight:700; }
+    .log-detail-table { width:100%; border-collapse:collapse; font-size:13px; }
+    .log-detail-table tr { border-bottom:1px solid #f3f4f6; }
+    .log-detail-table tr:last-child { border-bottom:none; }
+    .log-detail-table th {
+      width:120px; padding:9px 12px 9px 0;
+      text-align:left; color:#6b7280; font-weight:600;
+      vertical-align:top; white-space:nowrap;
+    }
+    .log-detail-table td {
+      padding:9px 0; word-break:break-all;
+      color:#111; font-family:monospace; font-size:12px; line-height:1.6;
+    }
+  </style>
+</head>
+<body>
+
+<div id="nav-root"></div>
+
+<!-- ── 로그 상세 모달 ────────────────────────────────────────────────────── -->
+<div id="log-modal" class="log-modal-overlay" onclick="handleModalClick(event)">
+  <div class="log-modal-box">
+    <button class="log-modal-close" onclick="closeLogModal()">✕</button>
+    <div class="log-modal-title" id="log-modal-title">로그 상세</div>
+    <table class="log-detail-table" id="log-modal-body"></table>
+  </div>
+</div>
+
+<div class="container">
+  <div class="card">
+    <div class="section-header" style="margin-bottom:20px;">
+      <h2>관리자 페이지</h2>
+    </div>
+
+    <!-- 메인 탭 -->
+    <div class="tabs">
+      <button class="tab-btn active" onclick="switchTab('users', this)">유저 관리</button>
+      <button class="tab-btn"        onclick="switchTab('posts', this)">게시글 관리</button>
+      <button class="tab-btn"        onclick="switchTab('logs', this)">로그</button>
+    </div>
+
+    <!-- ── 유저 관리 탭 ──────────────────────────────────────────────────── -->
+    <div id="tab-users" class="tab-content active">
+      <table class="post-table">
+        <thead>
+          <tr>
+            <th>아이디</th><th>이메일</th><th>권한</th><th>가입일</th>
+            <th style="width:70px;"></th>
+          </tr>
+        </thead>
+        <tbody id="user-list"><tr><td colspan="5" class="text-muted">불러오는 중...</td></tr></tbody>
+      </table>
+      <div class="pagination">
+        <button id="user-prev" onclick="changePage('user',-1)">이전</button>
+        <span class="page-info" id="user-page-info">1 페이지</span>
+        <button id="user-next" onclick="changePage('user',1)">다음</button>
+      </div>
+    </div>
+
+    <!-- ── 게시글 관리 탭 ────────────────────────────────────────────────── -->
+    <div id="tab-posts" class="tab-content">
+      <table class="post-table">
+        <thead>
+          <tr>
+            <th>제목</th><th class="col-author">작성자</th>
+            <th class="col-date">작성일</th><th style="width:60px;">상태</th>
+            <th style="width:70px;"></th>
+          </tr>
+        </thead>
+        <tbody id="post-list"><tr><td colspan="5" class="text-muted">불러오는 중...</td></tr></tbody>
+      </table>
+      <div class="pagination">
+        <button id="post-prev" onclick="changePage('post',-1)">이전</button>
+        <span class="page-info" id="post-page-info">1 페이지</span>
+        <button id="post-next" onclick="changePage('post',1)">다음</button>
+      </div>
+    </div>
+
+    <!-- ── 로그 탭 ─────────────────────────────────────────────────────── -->
+    <div id="tab-logs" class="tab-content">
+
+      <!-- 로그 서브탭 -->
+      <div class="log-tabs">
+        <button class="log-tab-btn active" onclick="switchLog('login',this)">🔐 로그인</button>
+        <button class="log-tab-btn"        onclick="switchLog('requests',this)">📨 POST 요청</button>
+        <button class="log-tab-btn"        onclick="switchLog('auth-errors',this)">🚫 인증 오류</button>
+        <button class="log-tab-btn"        onclick="switchLog('errors',this)">💥 서버 에러</button>
+        <button class="log-tab-btn"        onclick="switchLog('admin-actions',this)">🛡 관리자 액션</button>
+        <button class="log-tab-btn"        onclick="switchLog('threats',this)">⚠️ 위협 탐지</button>
+      </div>
+
+      <!-- 로그인 로그 -->
+      <div id="log-login" class="log-section active">
+        <table class="post-table">
+          <thead><tr>
+            <th style="width:110px;">IP</th>
+            <th style="width:120px;">아이디</th>
+            <th style="width:70px;">결과</th>
+            <th>User-Agent</th>
+            <th style="width:130px;">시각</th>
+          </tr></thead>
+          <tbody id="log-login-body"><tr><td colspan="5" class="text-muted">불러오는 중...</td></tr></tbody>
+        </table>
+        <div class="pagination">
+          <button id="login-prev" onclick="changeLogPage('login',-1)">이전</button>
+          <span class="page-info" id="login-page-info">1 페이지</span>
+          <button id="login-next" onclick="changeLogPage('login',1)">다음</button>
+        </div>
+      </div>
+
+      <!-- POST 요청 로그 -->
+      <div id="log-requests" class="log-section">
+        <table class="post-table">
+          <thead><tr>
+            <th style="width:110px;">IP</th>
+            <th style="width:60px;">user_id</th>
+            <th style="width:160px;">경로</th>
+            <th>body</th>
+            <th style="width:130px;">시각</th>
+          </tr></thead>
+          <tbody id="log-requests-body"><tr><td colspan="5" class="text-muted">불러오는 중...</td></tr></tbody>
+        </table>
+        <div class="pagination">
+          <button id="requests-prev" onclick="changeLogPage('requests',-1)">이전</button>
+          <span class="page-info" id="requests-page-info">1 페이지</span>
+          <button id="requests-next" onclick="changeLogPage('requests',1)">다음</button>
+        </div>
+      </div>
+
+      <!-- 인증 오류 로그 -->
+      <div id="log-auth-errors" class="log-section">
+        <table class="post-table">
+          <thead><tr>
+            <th style="width:110px;">IP</th>
+            <th style="width:60px;">user_id</th>
+            <th style="width:160px;">경로</th>
+            <th style="width:120px;">오류 유형</th>
+            <th style="width:130px;">시각</th>
+          </tr></thead>
+          <tbody id="log-auth-errors-body"><tr><td colspan="5" class="text-muted">불러오는 중...</td></tr></tbody>
+        </table>
+        <div class="pagination">
+          <button id="auth-errors-prev" onclick="changeLogPage('auth-errors',-1)">이전</button>
+          <span class="page-info" id="auth-errors-page-info">1 페이지</span>
+          <button id="auth-errors-next" onclick="changeLogPage('auth-errors',1)">다음</button>
+        </div>
+      </div>
+
+      <!-- 서버 에러 로그 -->
+      <div id="log-errors" class="log-section">
+        <table class="post-table">
+          <thead><tr>
+            <th style="width:110px;">IP</th>
+            <th style="width:160px;">경로</th>
+            <th>에러 메시지</th>
+            <th style="width:130px;">시각</th>
+          </tr></thead>
+          <tbody id="log-errors-body"><tr><td colspan="4" class="text-muted">불러오는 중...</td></tr></tbody>
+        </table>
+        <div class="pagination">
+          <button id="errors-prev" onclick="changeLogPage('errors',-1)">이전</button>
+          <span class="page-info" id="errors-page-info">1 페이지</span>
+          <button id="errors-next" onclick="changeLogPage('errors',1)">다음</button>
+        </div>
+      </div>
+
+      <!-- 관리자 액션 로그 -->
+      <div id="log-admin-actions" class="log-section">
+        <table class="post-table">
+          <thead><tr>
+            <th style="width:80px;">admin_id</th>
+            <th style="width:120px;">액션</th>
+            <th style="width:90px;">대상 유형</th>
+            <th style="width:80px;">대상 ID</th>
+            <th style="width:110px;">IP</th>
+            <th style="width:130px;">시각</th>
+          </tr></thead>
+          <tbody id="log-admin-actions-body"><tr><td colspan="6" class="text-muted">불러오는 중...</td></tr></tbody>
+        </table>
+        <div class="pagination">
+          <button id="admin-actions-prev" onclick="changeLogPage('admin-actions',-1)">이전</button>
+          <span class="page-info" id="admin-actions-page-info">1 페이지</span>
+          <button id="admin-actions-next" onclick="changeLogPage('admin-actions',1)">다음</button>
+        </div>
+      </div>
+
+      <!-- 위협 탐지 로그 -->
+      <div id="log-threats" class="log-section">
+        <div class="filter-bar">
+          <select id="filter-type" onchange="loadLog('threats',1)">
+            <option value="">전체 위협 유형</option>
+            <option value="SQLi">SQLi</option>
+            <option value="XSS">XSS</option>
+            <option value="BruteForce">BruteForce</option>
+            <option value="PathTraversal">PathTraversal</option>
+            <option value="AdminScanning">AdminScanning</option>
+          </select>
+          <select id="filter-severity" onchange="loadLog('threats',1)">
+            <option value="">전체 심각도</option>
+            <option value="critical">critical</option>
+            <option value="high">high</option>
+            <option value="medium">medium</option>
+            <option value="low">low</option>
+          </select>
+        </div>
+        <table class="post-table">
+          <thead><tr>
+            <th style="width:110px;">IP</th>
+            <th style="width:110px;">위협 유형</th>
+            <th style="width:80px;">심각도</th>
+            <th style="width:130px;">탐지 시각</th>
+            <th>AI 리포트 / 원본</th>
+          </tr></thead>
+          <tbody id="log-threats-body"><tr><td colspan="5" class="text-muted">불러오는 중...</td></tr></tbody>
+        </table>
+        <div class="pagination">
+          <button id="threats-prev" onclick="changeLogPage('threats',-1)">이전</button>
+          <span class="page-info" id="threats-page-info">1 페이지</span>
+          <button id="threats-next" onclick="changeLogPage('threats',1)">다음</button>
+        </div>
+      </div>
+
+    </div><!-- /tab-logs -->
+  </div>
+</div>
+
+<script src="/js/api.js"></script>
+<script>
+  const me = getCurrentUser();
+  if (!me) { logClientRedirect('no_token_admin'); alert('로그인이 필요한 페이지입니다.'); location.replace('/pages/auth/login.html'); throw ''; }
+  if (me.role !== 'admin') { logClientRedirect('unauthorized_admin_access'); alert('관리자 권한이 없습니다.'); location.replace('/pages/board/list.html'); throw ''; }
+
+  const LIMIT = 20;
+  const pages = { user:1, post:1 };
+  const logPages = { login:1, requests:1, 'auth-errors':1, errors:1, 'admin-actions':1, threats:1 };
+  let activeLog = 'login';
+  const logCache = {};   // name → 마지막 로드된 로그 배열
+
+  function escHtml(s) {
+    return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  }
+
+  // ── 메인 탭 전환 ──────────────────────────────────────────────────────────
+  function switchTab(name, btn) {
+    document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
+    document.querySelectorAll('.tab-btn').forEach(el => el.classList.remove('active'));
+    document.getElementById(`tab-${name}`).classList.add('active');
+    btn.classList.add('active');
+    if (name === 'users') loadUsers(pages.user);
+    if (name === 'posts') loadPosts(pages.post);
+    if (name === 'logs')  loadLog(activeLog, logPages[activeLog]);
+  }
+
+  function changePage(type, delta) {
+    const next = pages[type] + delta;
+    if (next < 1) return;
+    pages[type] = next;
+    if (type === 'user') loadUsers(next);
+    if (type === 'post') loadPosts(next);
+  }
+
+  // ── 로그 서브탭 전환 ──────────────────────────────────────────────────────
+  function switchLog(name, btn) {
+    document.querySelectorAll('.log-section').forEach(el => el.classList.remove('active'));
+    document.querySelectorAll('.log-tab-btn').forEach(el => el.classList.remove('active'));
+    document.getElementById(`log-${name}`).classList.add('active');
+    btn.classList.add('active');
+    activeLog = name;
+    loadLog(name, logPages[name]);
+  }
+
+  function changeLogPage(name, delta) {
+    const next = logPages[name] + delta;
+    if (next < 1) return;
+    loadLog(name, next);
+  }
+
+  function setLogPaging(name, page, count) {
+    logPages[name] = page;
+    document.getElementById(`${name}-prev`).disabled = page <= 1;
+    document.getElementById(`${name}-next`).disabled = count < LIMIT;
+    document.getElementById(`${name}-page-info`).textContent = `${page} 페이지`;
+  }
+
+  function setPaging(type, page, count) {
+    pages[type] = page;
+    document.getElementById(`${type}-prev`).disabled = page <= 1;
+    document.getElementById(`${type}-next`).disabled = count < LIMIT;
+    document.getElementById(`${type}-page-info`).textContent = `${page} 페이지`;
+  }
+
+  // ── 로그 통합 로더 ────────────────────────────────────────────────────────
+  async function loadLog(name, page) {
+    const tbody = document.getElementById(`log-${name}-body`);
+    let url = `/admin/logs/${name}?page=${page}&limit=${LIMIT}`;
+
+    if (name === 'threats') {
+      const t = document.getElementById('filter-type')?.value;
+      const s = document.getElementById('filter-severity')?.value;
+      if (t) url += `&threat_type=${encodeURIComponent(t)}`;
+      if (s) url += `&severity=${encodeURIComponent(s)}`;
+    }
+
+    try {
+      const logs = await apiFetch(url);
+      logCache[name] = logs;   // 클릭 시 상세 보기에 사용
+
+      if (!logs.length) {
+        const cols = { login:5, requests:5, 'auth-errors':5, errors:4, 'admin-actions':6, threats:5 };
+        tbody.innerHTML = `<tr><td colspan="${cols[name]}" class="text-muted">로그가 없습니다.</td></tr>`;
+        setLogPaging(name, page, 0);
+        return;
+      }
+      tbody.innerHTML = logs.map((l, i) => renderLogRow(name, l, i)).join('');
+      setLogPaging(name, page, logs.length);
+    } catch (err) {
+      tbody.innerHTML = `<tr><td colspan="5" class="text-muted">${err.message}</td></tr>`;
+    }
+  }
+
+  function renderLogRow(name, l, idx) {
+    const open = `onclick="openLogDetail('${name}',${idx})"`;
+    const ip   = `<td class="mono">${escHtml(l.ip ?? '-')}</td>`;
+    const time = `<td style="font-size:12px;color:#6b7280;">${formatDateTime(l.timestamp ?? l.notified_at)}</td>`;
+
+    if (name === 'login') return `<tr class="log-row" ${open}>
+      ${ip}
+      <td><strong>${escHtml(l.username)}</strong></td>
+      <td><span class="badge ${l.success ? 'badge-green' : 'badge-red'}">${l.success ? '성공' : '실패'}</span></td>
+      <td class="truncate" style="font-size:12px;color:#6b7280;">${escHtml(l.user_agent ?? '-')}</td>
+      ${time}
+    </tr>`;
+
+    if (name === 'requests') return `<tr class="log-row" ${open}>
+      ${ip}
+      <td style="color:#6b7280;">${l.user_id ?? '-'}</td>
+      <td class="mono truncate">${escHtml(l.path)}</td>
+      <td class="truncate" style="font-size:12px;">${escHtml(l.body ?? '-')}</td>
+      ${time}
+    </tr>`;
+
+    if (name === 'auth-errors') return `<tr class="log-row" ${open}>
+      ${ip}
+      <td style="color:#6b7280;">${l.user_id ?? '-'}</td>
+      <td class="mono truncate">${escHtml(l.path)}</td>
+      <td><span class="badge badge-orange">${escHtml(l.error_type)}</span></td>
+      ${time}
+    </tr>`;
+
+    if (name === 'errors') return `<tr class="log-row" ${open}>
+      ${ip}
+      <td class="mono truncate">${escHtml(l.path)}</td>
+      <td class="truncate" style="font-size:12px;color:#ef4444;">${escHtml(l.error_message)}</td>
+      ${time}
+    </tr>`;
+
+    if (name === 'admin-actions') return `<tr class="log-row" ${open}>
+      <td style="color:#6b7280;">${l.admin_id}</td>
+      <td><span class="badge badge-blue">${escHtml(l.action)}</span></td>
+      <td style="color:#6b7280;">${escHtml(l.target_type ?? '-')}</td>
+      <td style="color:#6b7280;">${l.target_id ?? '-'}</td>
+      ${ip}
+      ${time}
+    </tr>`;
+
+    if (name === 'threats') return `<tr class="log-row" ${open}>
+      ${ip}
+      <td><span class="badge badge-orange">${escHtml(l.threat_type)}</span></td>
+      <td>${severityBadge(l.severity)}</td>
+      <td style="font-size:12px;color:#6b7280;">${formatDateTime(l.notified_at)}</td>
+      <td class="truncate" style="font-size:13px;">${escHtml(l.ai_report ?? l.raw_content ?? '-')}</td>
+    </tr>`;
+
+    return '';
+  }
+
+  // ── 로그 상세 모달 ────────────────────────────────────────────────────────
+  const LABEL = {
+    login: [
+      ['ID', l => l.id],
+      ['IP', l => l.ip ?? '-'],
+      ['아이디', l => l.username],
+      ['결과', l => l.success ? '✅ 성공' : '❌ 실패'],
+      ['User-Agent', l => l.user_agent ?? '-'],
+      ['시각', l => formatDateTime(l.timestamp)],
+    ],
+    requests: [
+      ['ID', l => l.id],
+      ['IP', l => l.ip ?? '-'],
+      ['user_id', l => l.user_id ?? '-'],
+      ['경로', l => l.path],
+      ['body', l => l.body ?? '-'],
+      ['시각', l => formatDateTime(l.timestamp)],
+    ],
+    'auth-errors': [
+      ['ID', l => l.id],
+      ['IP', l => l.ip ?? '-'],
+      ['user_id', l => l.user_id ?? '-'],
+      ['경로', l => l.path],
+      ['오류 유형', l => l.error_type],
+      ['시각', l => formatDateTime(l.timestamp)],
+    ],
+    errors: [
+      ['ID', l => l.id],
+      ['IP', l => l.ip ?? '-'],
+      ['경로', l => l.path],
+      ['에러 메시지', l => l.error_message],
+      ['시각', l => formatDateTime(l.timestamp)],
+    ],
+    'admin-actions': [
+      ['ID', l => l.id],
+      ['admin_id', l => l.admin_id],
+      ['액션', l => l.action],
+      ['대상 유형', l => l.target_type ?? '-'],
+      ['대상 ID', l => l.target_id ?? '-'],
+      ['IP', l => l.ip ?? '-'],
+      ['시각', l => formatDateTime(l.timestamp)],
+    ],
+    threats: [
+      ['ID', l => l.id],
+      ['IP', l => l.ip ?? '-'],
+      ['위협 유형', l => l.threat_type],
+      ['심각도', l => l.severity],
+      ['탐지 시각', l => formatDateTime(l.notified_at)],
+      ['원본 내용', l => l.raw_content ?? '-'],
+      ['AI 리포트', l => l.ai_report ?? '-'],
+    ],
+  };
+
+  const TITLES = {
+    login: '🔐 로그인 로그',
+    requests: '📨 POST 요청 로그',
+    'auth-errors': '🚫 인증 오류 로그',
+    errors: '💥 서버 에러 로그',
+    'admin-actions': '🛡 관리자 액션 로그',
+    threats: '⚠️ 위협 탐지 로그',
+  };
+
+  function openLogDetail(name, idx) {
+    const l = logCache[name]?.[idx];
+    if (!l) return;
+
+    document.getElementById('log-modal-title').textContent = TITLES[name] ?? '로그 상세';
+    document.getElementById('log-modal-body').innerHTML =
+      (LABEL[name] ?? []).map(([label, fn]) => `
+        <tr>
+          <th>${escHtml(label)}</th>
+          <td>${escHtml(fn(l))}</td>
+        </tr>
+      `).join('');
+
+    document.getElementById('log-modal').classList.add('open');
+  }
+
+  function closeLogModal() {
+    document.getElementById('log-modal').classList.remove('open');
+  }
+
+  function handleModalClick(e) {
+    // 오버레이(배경) 클릭 시 닫기
+    if (e.target === document.getElementById('log-modal')) closeLogModal();
+  }
+
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeLogModal(); });
+
+  // ── 유저 관리 ─────────────────────────────────────────────────────────────
+  async function loadUsers(page) {
+    const tbody = document.getElementById('user-list');
+    try {
+      const users = await apiFetch(`/admin/users?page=${page}&limit=${LIMIT}`);
+      if (!users.length) { tbody.innerHTML = '<tr><td colspan="5" class="text-muted">유저가 없습니다.</td></tr>'; return; }
+      tbody.innerHTML = users.map(u => `
+        <tr>
+          <td><strong>${escHtml(u.username)}</strong></td>
+          <td>${escHtml(u.email)}</td>
+          <td><span class="badge ${u.role === 'admin' ? 'badge-blue' : 'badge-gray'}">${u.role}</span></td>
+          <td>${formatDate(u.created_at)}</td>
+          <td>${u.id !== me.user_id
+            ? `<button class="btn btn-danger btn-sm" onclick="deleteUser(${u.id})">삭제</button>`
+            : '<span style="color:#9ca3af;font-size:12px;">본인</span>'}</td>
+        </tr>
+      `).join('');
+      setPaging('user', page, users.length);
+    } catch (err) {
+      tbody.innerHTML = `<tr><td colspan="5" class="text-muted">${err.message}</td></tr>`;
+    }
+  }
+
+  async function deleteUser(userId) {
+    if (!confirm('이 유저를 삭제할까요?')) return;
+    try {
+      await apiFetch(`/admin/users/${userId}`, { method:'DELETE' });
+      loadUsers(pages.user);
+    } catch (err) { alert(err.message); }
+  }
+
+  // ── 게시글 관리 ───────────────────────────────────────────────────────────
+  async function loadPosts(page) {
+    const tbody = document.getElementById('post-list');
+    try {
+      const posts = await apiFetch(`/admin/posts?page=${page}&limit=${LIMIT}`);
+      if (!posts.length) { tbody.innerHTML = '<tr><td colspan="5" class="text-muted">게시글이 없습니다.</td></tr>'; return; }
+      tbody.innerHTML = posts.map(p => `
+        <tr class="${p.is_deleted ? 'deleted-row' : ''}">
+          <td>
+            <span class="post-link" style="cursor:pointer;" onclick="toggleComments(${p.id})">${escHtml(p.title)}</span>
+            <div id="comments-${p.id}" style="display:none;"></div>
+          </td>
+          <td>${escHtml(p.username)}</td>
+          <td>${formatDate(p.created_at)}</td>
+          <td><span class="badge ${p.is_deleted ? 'badge-red' : 'badge-green'}">${p.is_deleted ? '삭제됨' : '정상'}</span></td>
+          <td>${!p.is_deleted ? `<button class="btn btn-danger btn-sm" onclick="deletePost(${p.id})">삭제</button>` : ''}</td>
+        </tr>
+      `).join('');
+      setPaging('post', page, posts.length);
+    } catch (err) {
+      tbody.innerHTML = `<tr><td colspan="5" class="text-muted">${err.message}</td></tr>`;
+    }
+  }
+
+  async function toggleComments(postId) {
+    const box = document.getElementById(`comments-${postId}`);
+    if (box.style.display === 'block') { box.style.display = 'none'; return; }
+    box.style.display = 'block';
+    box.innerHTML = '<div style="font-size:13px;color:#9ca3af;padding:8px 0;">불러오는 중...</div>';
+    try {
+      const post = await apiFetch(`/posts/${postId}`);
+      if (!post.comments.length) { box.innerHTML = '<div class="inline-comments"><p style="color:#9ca3af;">댓글 없음</p></div>'; return; }
+      box.innerHTML = `<div class="inline-comments">` +
+        post.comments.map(c => `
+          <div style="display:flex;justify-content:space-between;align-items:center;padding:4px 0;border-bottom:1px solid #e5e7eb;">
+            <div>
+              <span style="font-weight:600;font-size:12px;">${escHtml(c.username)}</span>
+              <span style="font-size:13px;margin-left:8px;">${escHtml(c.content)}</span>
+            </div>
+            <button class="btn btn-danger btn-sm" onclick="deleteComment(${c.id})">삭제</button>
+          </div>
+        `).join('') + `</div>`;
+    } catch (err) {
+      box.innerHTML = `<div class="inline-comments"><p style="color:#ef4444;">${err.message}</p></div>`;
+    }
+  }
+
+  async function deletePost(postId) {
+    if (!confirm('이 게시글을 삭제할까요?')) return;
+    try { await apiFetch(`/admin/posts/${postId}`, { method:'DELETE' }); loadPosts(pages.post); }
+    catch (err) { alert(err.message); }
+  }
+
+  async function deleteComment(commentId) {
+    if (!confirm('이 댓글을 삭제할까요?')) return;
+    try { await apiFetch(`/admin/comments/${commentId}`, { method:'DELETE' }); loadPosts(pages.post); }
+    catch (err) { alert(err.message); }
+  }
+
+  renderNav('nav-root');
+  loadUsers(1);
+</script>
+</body>
+</html>
