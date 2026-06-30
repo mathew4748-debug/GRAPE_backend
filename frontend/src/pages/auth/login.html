@@ -46,10 +46,16 @@
     const password = document.getElementById('password').value;
 
     try {
-      const data = await apiFetch('/auth/login', {
+      const res = await fetch('/auth/login', {
         method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username, password }),
       });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.detail || '아이디 또는 비밀번호가 올바르지 않습니다.');
+      }
+      const data = await res.json();
       localStorage.setItem('token', data.access_token);
       localStorage.setItem('refresh_token', data.refresh_token);
       location.href = '/pages/board/list.html';

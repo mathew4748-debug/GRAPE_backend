@@ -54,20 +54,27 @@ app = FastAPI(title="GRAPE 게시판", lifespan=lifespan)
 # request.body() 는 결과를 request._body 에 캐시하므로
 # call_next 이후 라우터 핸들러가 다시 읽을 때도 동일한 바이트를 반환한다.
 
+# 비밀번호·토큰 등 민감한 정보가 포함된 경로는 body 로그에서 제외
+_SKIP_BODY_LOG = {"/auth/login", "/auth/register", "/auth/refresh", "/auth/logout"}
+
+
 @app.middleware("http")
 async def log_request_body(request: Request, call_next):
+    path = str(request.url.path)
+    should_log = request.method in ("POST", "PUT", "PATCH") and path not in _SKIP_BODY_LOG
+
     body_bytes = b""
-    if request.method in ("POST", "PUT", "PATCH"):
+    if should_log:
         body_bytes = await request.body()
 
     response = await call_next(request)
 
-    if request.method in ("POST", "PUT", "PATCH"):
+    if should_log:
         asyncio.create_task(
             save_post_request_log(
                 request.client.host,
                 _extract_user_id(request),
-                str(request.url.path),
+                path,
                 body_bytes.decode("utf-8", errors="ignore")[:500],
             )
         )
