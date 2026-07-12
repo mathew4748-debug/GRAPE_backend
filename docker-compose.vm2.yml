@@ -1,0 +1,81 @@
+# ── VM2: 웹 서비스 (backend + db + 로그 서버) ─────────────────────────────────
+#
+# 실행:  docker compose -f docker-compose.vm2.yml up -d
+#
+# 필요한 .env 값:
+#   DB_URL, JWT_SECRET (기존과 동일 — 배포 전 강력한 값으로 교체할 것)
+#   CORS_ORIGINS=https://<프론트 정적 호스팅 도메인>
+#
+# 방화벽(Oracle Security List) 규칙 — compose가 아니라 클라우드 콘솔에서 설정:
+#   8000 (backend)   : VM1 공인 IP만 허용
+#   9000 (logserver) : VM1 공인 IP만 허용
+#   5432 (db)        : 호스트에 아예 노출하지 않음 (아래 ports 없음)
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: grape
+      POSTGRES_PASSWORD: grape
+      POSTGRES_DB: grape_db
+    command:
+      - postgres
+      - -c
+      - logging_collector=on
+      - -c
+      - log_directory=/var/log/postgresql
+      - -c
+      - log_filename=postgres.log
+      - -c
+      - log_rotation_age=0
+      - -c
+      - log_rotation_size=0
+      - -c
+      - log_connections=off
+      - -c
+      - log_disconnections=off
+      - -c
+      - log_statement=mod
+      - -c
+      - "log_line_prefix=%m [%p] %h %u@%d "
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./logs/postgres:/var/log/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U grape -d grape_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  backend:
+    build: ./backend
+    env_file: .env
+    environment:
+      LOG_DIR: /var/log/nginx
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - ./backend/src:/app
+      - ./logs/nginx:/var/log/nginx
+
+  logserver:
+    build: ./logserver
+    environment:
+      LOG_DIRS: /var/log/postgresql:/var/log/nginx
+      PORT: "9000"
+    ports:
+      - "9000:9000"
+    volumes:
+      - ./logs/postgres:/var/log/postgresql:ro
+      - ./logs/nginx:/var/log/nginx:ro
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  postgres_data:

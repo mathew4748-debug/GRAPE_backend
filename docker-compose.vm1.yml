@@ -1,0 +1,80 @@
+# ── VM1: 보안 레이어 (waf + nginx + detection) ────────────────────────────────
+#
+# 실행:  docker compose -f docker-compose.vm1.yml up -d
+#
+# 필요한 .env 값:
+#   VM2_ADDR=<VM2 공인 IP>     ← backend(8000)와 logserver(9000)가 있는 주소
+#
+# 방화벽(Oracle Security List) 규칙 — compose가 아니라 클라우드 콘솔에서 설정:
+#   80 (waf) : 전체 공개 (0.0.0.0/0) — 유일한 서비스 진입점
+
+services:
+  nginx:
+    image: nginx:alpine
+    environment:
+      NGINX_ENVSUBST_OUTPUT_DIR: /etc/nginx
+      BACKEND_URL: http://${VM2_ADDR}:8000
+    volumes:
+      - ./nginx.conf.template:/etc/nginx/templates/nginx.conf.template:ro
+      - waf-sock:/var/run/sockets
+
+  waf:
+    image: owasp/modsecurity-crs:nginx-alpine
+    ports:
+      - "80:8080"
+    environment:
+      BACKEND: "http://unix:/var/run/sockets/nginx.sock:"
+      SERVER_NAME: "localhost"
+      ACCESSLOG: "/var/log/nginx/access.log"
+      SSL_OCSP_STAPLING: "off"
+      MODSEC_RULE_ENGINE: "DetectionOnly"
+      MODSEC_REQ_BODY_ACCESS: "On"
+      MODSEC_AUDIT_ENGINE: "RelevantOnly"
+      MODSEC_AUDIT_LOG_FORMAT: "JSON"
+      MODSEC_AUDIT_LOG_TYPE: "Serial"
+      MODSEC_AUDIT_LOG: "/var/log/modsecurity/modsec_audit.log"
+      MODSEC_AUDIT_LOG_PARTS: "AHKZ"
+      BLOCKING_PARANOIA: "1"
+      DETECTION_PARANOIA: "1"
+      ANOMALY_INBOUND: "5"
+      LOGLEVEL: "warn"
+    volumes:
+      - ./scripts/init-logs.sh:/docker-entrypoint.d/00-init-logs.sh:ro
+      - ./logs/modsecurity:/var/log/modsecurity
+      - ./logs/nginx:/var/log/nginx
+      - waf-sock:/var/run/sockets
+    depends_on:
+      - nginx
+
+  # VM1 로컬 로그(waf/nginx)를 detection이 폴링으로 받아갈 수 있도록 노출.
+  # 웹 서비스(VM2)의 postgres/app 로그는 VM2의 logserver가 담당한다.
+  logserver:
+    build: ./logserver
+    environment:
+      LOG_DIRS: /var/log/nginx:/var/log/modsecurity
+      PORT: "9000"
+    volumes:
+      - ./logs/nginx:/var/log/nginx:ro
+      - ./logs/modsecurity:/var/log/modsecurity:ro
+
+  detection:
+    build: ./detection
+    environment:
+      # 로컬 logserver(waf/nginx 로그) + 원격 VM2 logserver(postgres/app 로그) 둘 다 폴링
+      LOG_SERVERS: http://logserver:9000,http://${VM2_ADDR}:9000
+      PARSE_FILE: postgres.log
+      OUTPUT_DIR: /var/log/detection
+      SQLITE_PATH: data/db_access.sqlite3
+      POLL_INTERVAL: "1"
+    volumes:
+      - ./detection:/app
+      - ./logs/detection:/var/log/detection
+    depends_on:
+      - logserver
+
+volumes:
+  waf-sock:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs

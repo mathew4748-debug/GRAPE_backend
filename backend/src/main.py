@@ -50,6 +50,21 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="GRAPE 게시판", lifespan=lifespan)
 
 
+# ── CORS: 프론트엔드가 별도 정적 호스팅으로 분리되어 origin이 다르므로 허용 ────
+# CORS_ORIGINS 환경변수에 콤마 구분으로 지정 (예: "https://grape.vercel.app,http://localhost:5500")
+
+_cors_origins = [o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip()]
+if _cors_origins:
+    from fastapi.middleware.cors import CORSMiddleware
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=_cors_origins,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Content-Type", "Authorization"],
+    )
+
+
 # ── 미들웨어: POST / PUT / PATCH body 로그 ────────────────────────────────────
 # request.body() 는 결과를 request._body 에 캐시하므로
 # call_next 이후 라우터 핸들러가 다시 읽을 때도 동일한 바이트를 반환한다.

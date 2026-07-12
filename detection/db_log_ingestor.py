@@ -1,18 +1,22 @@
 """
-Postgres 네이티브 로그(logging_collector가 쓰는 텍스트 파일)를 짧은 간격으로 폴링하여
-mod/ddl 쿼리 및 접속/해제 이벤트를 파싱한 뒤 SQLite에 저장하고, 같은 내용을
-JSON Lines 파일로도 미러링한다.
+하나 이상의 로그 서버(logserver/log_server.py)를 짧은 간격으로 HTTP 폴링하여
+각 서버가 제공하는 모든 로그 파일을 offset 기반으로 수집한다.
 
-inotify(watchdog) 기반 실시간 감지도 시도해봤지만, db 컨테이너와 이 컨테이너가 각자
-별도로 같은 호스트 폴더를 마운트하는 구조라 Docker Desktop(macOS)의 파일 공유 방식에서는
-다른 컨테이너가 쓴 변경 이벤트가 전달되지 않는 경우가 있어 폴링 방식으로 되돌렸다.
-폴링은 파일시스템 이벤트 전파에 의존하지 않고 직접 파일을 열어 확인하므로 어떤 환경에서도
-동일하게 동작한다. 간격을 짧게(기본 1초) 잡아 사실상 즉시에 가깝게 반영한다.
+수집 규칙:
+  - PARSE_FILE(기본 postgres.log): Postgres mod/ddl 쿼리를 구조화 파싱해
+    SQLite(db_access_logs)에 저장하고 db_access.log(JSON Lines)로도 미러링한다.
+  - 그 외 모든 파일(app_*.log, access.log, error.log, modsec_audit.log 등):
+    새로 늘어난 줄을 OUTPUT_DIR/<파일명> 으로 그대로 미러링한다.
+
+이렇게 하면 물리적으로 흩어져 있는 로그(웹 서비스 VM의 postgres/app 로그,
+보안 레이어 VM의 nginx/waf 로그)가 모두 탐지 엔진이 있는 곳(VM1)의
+OUTPUT_DIR 한곳으로 모인다.
 
 모니터링 대상 앱(backend)의 코드/스키마에 전혀 의존하지 않는다.
-Postgres를 쓰는 어떤 웹 서비스에도 이 파일 하나만 붙이면 재사용할 수 있도록 설계했다.
+GET /logs 로 파일 목록을 받아 자동으로 폴링하므로, 로그 서버에 새 로그 파일이
+추가되면 별도 설정 없이 자동으로 수집 대상에 포함된다.
 
-log_line_prefix는 아래 형태를 전제로 한다 (docker-compose.yml db 서비스 설정과 짝을 이룸).
+log_line_prefix는 아래 형태를 전제로 한다 (docker-compose db 서비스 설정과 짝을 이룸).
     %m [%p] %h %u@%d
     예) 2026-07-03 11:11:47.460 UTC [56] 172.18.0.4 grape@grape_db LOG:  statement: BEGIN;
 """
@@ -21,11 +25,16 @@ import os
 import re
 import sqlite3
 import time
+import urllib.error
+import urllib.request
 
-POSTGRES_LOG_PATH = os.getenv("POSTGRES_LOG_PATH", "/var/log/postgresql/postgres.log")
-OUTPUT_LOG_PATH = os.getenv("OUTPUT_LOG_PATH", "/var/log/detection/db_access.log")
+LOG_SERVERS = [u.strip().rstrip("/") for u in os.getenv("LOG_SERVERS", "http://logserver:9000").split(",") if u.strip()]
+PARSE_FILE = os.getenv("PARSE_FILE", "postgres.log")
+OUTPUT_DIR = os.getenv("OUTPUT_DIR", "/var/log/detection")
+PARSED_OUTPUT_PATH = os.getenv("PARSED_OUTPUT_PATH", os.path.join(OUTPUT_DIR, "db_access.log"))
 SQLITE_PATH = os.getenv("SQLITE_PATH", "data/db_access.sqlite3")
 POLL_INTERVAL = float(os.getenv("POLL_INTERVAL", "1"))
+HTTP_TIMEOUT = float(os.getenv("HTTP_TIMEOUT", "5"))
 
 # 새 로그 엔트리의 시작 줄만 매칭한다. 매칭되지 않는 줄은 직전 엔트리의 연속 줄(멀티라인
 # SQL, 파라미터 목록 등)로 취급한다.
@@ -103,60 +112,54 @@ def _init_db(conn: sqlite3.Connection) -> None:
     conn.commit()
 
 
-def _get_offset(conn: sqlite3.Connection, path: str) -> int:
+def _get_offset(conn: sqlite3.Connection, source: str) -> int:
     row = conn.execute(
-        "SELECT byte_offset FROM ingest_state WHERE file_path = ?", (path,)
+        "SELECT byte_offset FROM ingest_state WHERE file_path = ?", (source,)
     ).fetchone()
     return row[0] if row else 0
 
 
-def _set_offset(conn: sqlite3.Connection, path: str, offset: int) -> None:
+def _set_offset(conn: sqlite3.Connection, source: str, offset: int) -> None:
     conn.execute(
         "INSERT INTO ingest_state (file_path, byte_offset) VALUES (?, ?) "
         "ON CONFLICT(file_path) DO UPDATE SET byte_offset = excluded.byte_offset",
-        (path, offset),
+        (source, offset),
     )
     conn.commit()
 
 
-def _read_complete_lines(path: str, offset: int) -> tuple[str, int]:
-    """offset부터 읽되, 아직 개행으로 끝나지 않은 마지막 줄(쓰는 도중일 수 있음)은
-    제외하고 반환한다. 다음 폴링에서 이어서 읽도록 오프셋을 그만큼만 전진시킨다."""
-    with open(path, "rb") as f:
-        f.seek(offset)
-        data = f.read()
-
-    if not data:
-        return "", offset
-
-    last_newline = data.rfind(b"\n")
-    if last_newline == -1:
-        return "", offset
-
-    complete = data[: last_newline + 1]
-    return complete.decode("utf-8", errors="replace"), offset + len(complete)
+def _http_get_json(url: str):
+    try:
+        with urllib.request.urlopen(url, timeout=HTTP_TIMEOUT) as res:
+            return json.loads(res.read().decode("utf-8"))
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+        print(f"[db_log_ingestor] request failed: {url} ({exc})", flush=True)
+        return None
 
 
-def _ingest_once(conn: sqlite3.Connection) -> None:
-    if not os.path.exists(POSTGRES_LOG_PATH):
-        return
+def _list_files(server: str) -> list[dict]:
+    result = _http_get_json(f"{server}/logs")
+    return result if isinstance(result, list) else []
 
-    offset = _get_offset(conn, POSTGRES_LOG_PATH)
-    # 로테이션 없이 쓰지만, 혹시 파일이 초기화된 경우(재생성 등)를 대비해 방어
-    if offset > os.path.getsize(POSTGRES_LOG_PATH):
-        offset = 0
 
-    raw_text, new_offset = _read_complete_lines(POSTGRES_LOG_PATH, offset)
-    if not raw_text:
-        return
+def _fetch(server: str, name: str, offset: int) -> tuple[str, int] | None:
+    payload = _http_get_json(f"{server}/logs/{name}?offset={offset}")
+    if payload is None:
+        return None
+    try:
+        return payload["content"], payload["next_offset"]
+    except (KeyError, TypeError):
+        return None
 
-    entries = _parse_entries(raw_text)
+
+def _ingest_parsed(conn: sqlite3.Connection, source: str, content: str, new_offset: int) -> None:
+    entries = _parse_entries(content)
     if not entries:
-        _set_offset(conn, POSTGRES_LOG_PATH, new_offset)
+        _set_offset(conn, source, new_offset)
         return
-
-    os.makedirs(os.path.dirname(OUTPUT_LOG_PATH), exist_ok=True)
-    with open(OUTPUT_LOG_PATH, "a", encoding="utf-8") as out:
+    # INSERT와 offset 갱신을 한 트랜잭션으로 묶는다. 분리하면 도중에 죽었을 때
+    # "저장은 됐는데 offset은 예전 값"이 되어 다음 폴링에서 중복 저장된다.
+    with open(PARSED_OUTPUT_PATH, "a", encoding="utf-8") as out:
         for entry in entries:
             conn.execute(
                 "INSERT INTO db_access_logs "
@@ -169,21 +172,52 @@ def _ingest_once(conn: sqlite3.Connection) -> None:
                 ),
             )
             out.write(json.dumps(entry, ensure_ascii=False) + "\n")
-
+        conn.execute(
+            "INSERT INTO ingest_state (file_path, byte_offset) VALUES (?, ?) "
+            "ON CONFLICT(file_path) DO UPDATE SET byte_offset = excluded.byte_offset",
+            (source, new_offset),
+        )
     conn.commit()
-    _set_offset(conn, POSTGRES_LOG_PATH, new_offset)
+
+
+def _ingest_raw(conn: sqlite3.Connection, source: str, name: str, content: str, new_offset: int) -> None:
+    with open(os.path.join(OUTPUT_DIR, name), "a", encoding="utf-8") as out:
+        out.write(content)
+    _set_offset(conn, source, new_offset)
+
+
+def _ingest_once(conn: sqlite3.Connection) -> None:
+    for server in LOG_SERVERS:
+        for info in _list_files(server):
+            name = info.get("name")
+            if not name:
+                continue
+            source = f"{server}/logs/{name}"
+            offset = _get_offset(conn, source)
+            fetched = _fetch(server, name, offset)
+            if fetched is None:
+                continue
+            content, new_offset = fetched
+            if not content:
+                if new_offset != offset:
+                    _set_offset(conn, source, new_offset)
+                continue
+            if name == PARSE_FILE:
+                _ingest_parsed(conn, source, content, new_offset)
+            else:
+                _ingest_raw(conn, source, name, content, new_offset)
 
 
 def main() -> None:
     os.makedirs(os.path.dirname(SQLITE_PATH) or ".", exist_ok=True)
+    os.makedirs(OUTPUT_DIR, exist_ok=True)
     conn = sqlite3.connect(SQLITE_PATH)
     _init_db(conn)
 
-    # 실제 로그 엔트리가 아직 없어도, 다른 로그 파일들과 동일하게 존재를 보장한다.
-    os.makedirs(os.path.dirname(OUTPUT_LOG_PATH), exist_ok=True)
-    open(OUTPUT_LOG_PATH, "a", encoding="utf-8").close()
+    # 파싱 결과 파일은 아직 로그가 없어도 존재를 보장한다 (raw 미러 파일들은 첫 폴링에 생성됨).
+    open(PARSED_OUTPUT_PATH, "a", encoding="utf-8").close()
 
-    print(f"[db_log_ingestor] watching {POSTGRES_LOG_PATH} every {POLL_INTERVAL}s", flush=True)
+    print(f"[db_log_ingestor] polling {LOG_SERVERS} every {POLL_INTERVAL}s", flush=True)
 
     while True:
         _ingest_once(conn)

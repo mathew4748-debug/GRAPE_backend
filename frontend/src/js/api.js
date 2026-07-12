@@ -1,3 +1,9 @@
+// ── API 엔드포인트 ─────────────────────────────────────────────────────────
+// config.js(window.GRAPE_API_BASE)에서 보안 레이어 주소를 읽는다.
+// 빈 문자열이면 같은 origin으로 요청한다 (로컬 개발).
+
+const API_BASE = window.GRAPE_API_BASE || '';
+
 // ── 토큰 / 사용자 유틸 ─────────────────────────────────────────────────────
 
 function getToken() {
@@ -27,7 +33,7 @@ function logout() {
   const refreshToken = getRefreshToken();
   if (refreshToken) {
     // 서버에서 refresh token 무효화 (fire & forget)
-    fetch('/auth/logout', {
+    fetch(`${API_BASE}/auth/logout`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ refresh_token: refreshToken }),
@@ -44,7 +50,7 @@ async function tryRefresh() {
   const refreshToken = getRefreshToken();
   if (!refreshToken) return false;
   try {
-    const res = await fetch('/auth/refresh', {
+    const res = await fetch(`${API_BASE}/auth/refresh`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ refresh_token: refreshToken }),
@@ -68,13 +74,14 @@ async function apiFetch(path, options = {}) {
     return headers;
   };
 
-  let res = await fetch(path, { ...options, headers: makeHeaders() });
+  const url = `${API_BASE}${path}`;
+  let res = await fetch(url, { ...options, headers: makeHeaders() });
 
   // 401 → access token 갱신 후 1회 재시도
   if (res.status === 401) {
     const refreshed = await tryRefresh();
     if (refreshed) {
-      res = await fetch(path, { ...options, headers: makeHeaders() });
+      res = await fetch(url, { ...options, headers: makeHeaders() });
     } else {
       // 갱신 실패 → 자동 로그아웃
       alert('세션이 만료되었습니다. 다시 로그인해주세요.');
@@ -154,7 +161,7 @@ function logClientRedirect(errorType) {
   const token = getToken();
   const headers = { 'Content-Type': 'application/json' };
   if (token) headers['Authorization'] = `Bearer ${token}`;
-  fetch('/auth/client-log', {
+  fetch(`${API_BASE}/auth/client-log`, {
     method: 'POST',
     headers,
     body: JSON.stringify({ path: location.pathname + location.search, error_type: errorType }),
