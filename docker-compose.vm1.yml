@@ -16,6 +16,7 @@ services:
       BACKEND_URL: http://${VM2_ADDR}:8000
     volumes:
       - ./nginx.conf.template:/etc/nginx/templates/nginx.conf.template:ro
+      - ./frontend/src:/usr/share/nginx/html:ro
       - waf-sock:/var/run/sockets
 
   waf:

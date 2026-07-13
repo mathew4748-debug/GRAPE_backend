@@ -16,7 +16,7 @@ services:
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: grape
-      POSTGRES_PASSWORD: grape
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-grape}
       POSTGRES_DB: grape_db
     command:
       - postgres
