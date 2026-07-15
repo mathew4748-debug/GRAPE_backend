@@ -14,9 +14,11 @@
 services:
   db:
     image: postgres:16-alpine
+    # POSTGRES_PASSWORD는 .env에서 직접 주입한다. (${VAR} 치환은 docker compose
+    # 버전/환경에 따라 .env를 못 읽는 경우가 있어, backend와 동일하게 env_file로 통일)
+    env_file: .env
     environment:
       POSTGRES_USER: grape
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-grape}
       POSTGRES_DB: grape_db
     command:
       - postgres
